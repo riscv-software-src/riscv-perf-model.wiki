@@ -1,0 +1,141 @@
+# How to use the Olympia RiSC-V Performance Model
+
+This wiki will describe provide an overview of general use of the Olympia RiSC-V Performance Model starting with trace generation through example performance debugging.
+
+## What Olympia is
+
+As described in the [README.md](https://github.com/riscv-software-src/riscv-perf-model/blob/master/README.md) of the main Olympia page, Olympia is a Performance Model for the RISC-V community as an example of an Out-of-Order RISC-V CPU Performance Model based on the [Sparta Modeling Framework](https://github.com/sparcians/map/tree/master/sparta).  
+
+The pipeline design is very rudimentary, with a simple Fetch, Decode, Rename, Dispatch and Execution blocks in the main pipeline.  The memory system consists of a simple in-order load/store pipeline coupled to a simple bus interface unit communicating with a very simple memory subsystem.  The design layout is very similar to the [Sparta Core Example](https://sparcians.github.io/map/core_example.html).
+
+## Tutorial Flow
+
+This tutorial starts with trace generation using Dromajo, specifically Dhrystone (included in the repository).  After the trace is generated the tutorial will focus on running that trace and looking for performance bottlenecks using tools like reporting, Argos pipeline viewing, and time series analysis.
+
+Assumptions made: The reader of this tutorial has successfully built the Olympia model using the directions found in the main [README.md](https://github.com/riscv-software-src/riscv-perf-model#build-directions).
+
+## Generating a Trace
+
+Generation a trace for Olympia involves instrumenting a functional model like Spike or Dromajo (or any functional simulator that can run RISC-V software) with the [STF library's writer API](https://github.com/sparcians/stf_lib#writing-a-trace).  Included in the Olympia is a patch for Dromajo as well as documentation to [build, run, and trace Dhrystone](https://github.com/riscv-software-src/riscv-perf-model/tree/master/traces#generating-an-stf-trace-with-dromajo) on Dromajo.  
+
+Traces are instruction streams -- the path an application took running on a RISC-V core.  STF traces are _binary_ files and can only be viewed using the STF library's [reader API](https://github.com/sparcians/stf_lib#reading-a-trace) or with the STF tools (like `stf_dump` and `stf_imem`) found in the STF [tracing tools repository](https://github.com/sparcians/stf_tools).  
+
+For example, this is the command to view the instruction stream of the provided Dhrystone trace:
+```
+% stf_dump traces/dhry_riscv.zstf | less
+VERSION             1.5
+GENERATOR           Dromajo
+GEN_VERSION         1.1.0
+GEN_COMMENT         Trace from Dromajo
+INST_IEM            RISCV
+PID                 00000000:00000000:00000000
+INST16    1         00000000000101ba                              00006722             c.ldsp      x14,8(x2)
+                                     MEM READ          0000       0000003fffa90cb8     0000000000000000
+INST32    2         00000000000101bc                              4f805d63             bge         x0,x24,0x00000000000106b6
+INST32    3         00000000000101c0                              000247b7             lui         x15,0x24
+INST32    4         00000000000101c4                              b4078793             addi        x15,x15,-1216 # 0x0000000000023b40
+INST16    5         00000000000101c8                              00006398             c.ld        x14,0(x15)
+                                     MEM READ          0000       0000000000023b40     0000000000000000
+INST32    6         00000000000101ca                              000244b7             lui         x9,0x24
+INST16    7         00000000000101ce                              00004905             c.li        x18,1
+...
+```
+
+For example, this is the command to view a sorted instruction memory dump of the provided Dhrystone trace:
+```
+% stf_imem -S traces/dhry_riscv.zstf | less
+```
+
+Traces can be extended to include registers and their values per instruction, PTE entries, escape records with speculative paths, exception information, etc.  This is beyond the scope of this tutorial, however. 
+
+### Running a Generated Trace
+
+Running a trace (expected extension `zstf` or `stf`) on Olympia is as simple as providing the trace to the simulator:
+```
+% ./olympia trace_file.zstf
+```
+Olympia does, however, support [simple JSON input files](https://github.com/riscv-software-src/riscv-perf-model/tree/master/traces#json-inputs) as well.  This is handy if a performance architect is interested in a simple what-if analysis, like load-to-use latency:
+```
+[
+    {
+        "mnemonic": "lw",
+        "rs1": 4,
+        "rs2": 3,
+        "rd":  5,
+        "vaddr" : "0xdeadbeef"
+    }
+    {
+        "mnemonic": "add",
+        "rs1": 5,
+        "rs2": 2,
+        "rd":  1
+    }
+]
+```
+Running this JSON file on olympia with "infinite caches" gives a general idea of the latency from load issue time to the `add` execution time.
+```
+% ./olympia -p top.cpu.core0.lsu.params.dl1_always_hit true load_add_dependency.json
+```
+More on analyzing such as example later in the tutorial.
+
+### Run Dhrystone on the Simulator
+
+Run the provided trace of Dhrystone on the simulator, specifically from the build directory where the `olympia` binary resides:
+```
+% ./olympia ../trace/dhry_riscv.zstf --auto-summary on
+
+```
+This will run the _default configuration_ of `olympia` on 2.3 million instructions of Dhrystone trace in roughly 6 seconds.  
+
+### Tweaking Parameters
+
+Each unit in Olympia has parameters that it uses at startup/runtime to change/manipulate behavior.  A comprehensive list of parameters can be viewed using the following command line options:
+```
+% ./olympia --no-run <parameter option>
+  --show-parameters     # Dump to the console the parameters found in the tree
+  --write-final-config <config name>.yaml          # Dump the final parameters to a YAML file
+  --write-final-config-verbose  <config name>.yaml # Dump the final parameters to a YAML file with descriptions
+```
+`--no-run` is handy to prevent the simulator from complaining that no workload was provided.
+
+Parameters can be changed on the command line using the `-p` option or via a configuration YAML file allowing for a list of parameters:
+```
+# Set the Dispatch Queue Depth
+% ./olympia -p top.cpu.core0.dispatch.params.dispatch_queue_depth 12 traces/dhry_riscv.zstf
+
+% cat > dipatch_params.yaml
+top:
+    cpu.core0.dispatch.params.dispatch_queue_depth: 12
+    cpu.core0.dispatch.params.num_to_dispatch: 3
+<ctrl-D>
+% ./olympia -c dipatch_params.yaml traces/dhry_riscv.zstf
+```
+### Running Architectures
+Architectures are another methodology to group parameters together that represent an architecture configuration.  In Olympia, three made-up architectures are provided:
+```
+% ls arches/*.yaml
+big_core.yaml  medium_core.yaml  small_core.yaml
+```
+Each architecture builds on top of the previous one:
+```
+% head -8 arches/big_core.yaml 
+#
+# Set up the pipeline for a 8-wide machine
+#
+
+# Build on top of a medium core
+include: medium_core.yaml
+```
+The `include` statement allows `big_core` to build on top of `medium_core`, etc.  This allows changes, for example, in `medium_core` to be automatically included in `big_core`.
+
+To run an architecture, supply the name of the architecture to the `--arch <arch_name>` command line:
+```
+./olympia --arch medium_core traces/dhry_riscv.zstf
+```
+`olympia` automatically looks in the `arches` directory ([defined here](https://github.com/riscv-software-src/riscv-perf-model/blob/86e335ab4d458d5c47e15ca64b9157b7c2971ebe/sim/main.cpp#L34)) to look for named architectures.
+
+### Report Generation
+
+### Pipeout Generation
+
+### Time Series Generation
