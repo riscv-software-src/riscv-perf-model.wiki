@@ -83,7 +83,6 @@ More on analyzing such as example later in the tutorial.
 Run the provided trace of Dhrystone on the simulator, specifically from the build directory where the `olympia` binary resides:
 ```
 % ./olympia ../trace/dhry_riscv.zstf --auto-summary on
-
 ```
 This will run the _default configuration_ of `olympia` on 2.3 million instructions of Dhrystone trace in roughly 6 seconds.  
 
@@ -134,8 +133,45 @@ To run an architecture, supply the name of the architecture to the `--arch <arch
 ```
 `olympia` automatically looks in the `arches` directory ([defined here](https://github.com/riscv-software-src/riscv-perf-model/blob/86e335ab4d458d5c47e15ca64b9157b7c2971ebe/sim/main.cpp#L34)) to look for named architectures.
 
+By default, `olympia` runs the `small_core` architecture.
+
 ### Report Generation
+One of the most powerful features of the Sparta Modeling Framework is the ability to generate precise reports in a multitude of formats.  Reports are the first insight to how an application (trace) is performing on a given modeled architecture.  
+
+Reports in Sparta are provided in two forms: [definitions](https://sparcians.github.io/map/report_def_format.html) (`.def`) and contents (`.yaml`).  Depending on how the modeler wants to collect a report, one of the two formats will be provided.  
+
+Report definitions (`.def`) allow the modeler to control how and when a report is collected.  For example, collecting a report starting from the very first instruction of a trace will include statistic/counter values that reflect cold cache/branch prediction effects.  Starting a report at a distance into the trace will avoid those cold cache effects and provide a more "steady state" report.
+
+Report content files (`.yaml`) indicate to the reporting mechanism _what to collect_ from the simulator.  A content file can include all of the statistics/counters or a small subset.
+
+Report definition files _include_ report content files.  But either file can be provided to the `--report` command line option.
+
+Start with the simplest report, the `auto-summary` report.  This is a report of _every stat_ regardless of [visibility](https://sparcians.github.io/map/classsparta_1_1InstrumentationNode.html#a855b6ecdd93e412052ae264032002ce1).
+```
+# Run 1 million instructions for brevity
+% ./olympia --auto-summary on --workload traces/dhry_riscv.zstf -i 1M
+```
+Next, generate a report that constrains the statistics/counters to only those that are not hidden using a content report file (`.yaml`):
+```
+% cat reports/core_stats.yaml 
+#
+# Auto populate the report with stats that are not marked hidden
+# https://sparcians.github.io/map/classsparta_1_1InstrumentationNode.html#a855b6ecdd93e412052ae264032002ce1
+#
+content:
+    autopopulate:
+         attributes: "!=vis:hidden"
+% ./olympia --report "top" reports/core_stats.yaml 1 text  --workload traces/dhry_riscv.zstf -i1M
+```
+The command line option `--report` broken down:
+* `top` means start collection at the given node: `top`.  Try: `top.cpu.core0.dispatch`
+* `reports/core_stats.yaml` is the content file.  Try: `reports/dhry_report.yaml`
+* `1` means send the report to `stdout`.  Try: `2` for `stderr` or `my_report.out` to save it in a file
+* `text` means save the report in text format.  Try: `html` for html output, but save it to `my_report.html`
+
+
+### Time Series Report Generation
+
 
 ### Pipeout Generation
 
-### Time Series Generation
