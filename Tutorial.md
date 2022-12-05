@@ -12,7 +12,10 @@ The pipeline design is very rudimentary, with a simple Fetch, Decode, Rename, Di
 
 This tutorial starts with trace generation using Dromajo, specifically Dhrystone (included in the repository).  After the trace is generated the tutorial will focus on running that trace and looking for performance bottlenecks using tools like reporting, Argos pipeline viewing, and time series analysis.
 
-Assumptions made: The reader of this tutorial has successfully built the Olympia model using the directions found in the main [README.md](https://github.com/riscv-software-src/riscv-perf-model#build-directions).
+Assumptions made: 
+
+1. The reader of this tutorial has successfully built the Olympia model using the directions found in the main [README.md](https://github.com/riscv-software-src/riscv-perf-model#build-directions).
+1. The traces, reports definition files, etc have not changed since this tutorial was composed
 
 ## Generating a Trace
 
@@ -164,14 +167,75 @@ content:
 % ./olympia --report "top" reports/core_stats.yaml 1 text  --workload traces/dhry_riscv.zstf -i1M
 ```
 The command line option `--report` broken down:
-* `top` means start collection at the given node: `top`.  Try: `top.cpu.core0.dispatch`
-* `reports/core_stats.yaml` is the content file.  Try: `reports/dhry_report.yaml`
-* `1` means send the report to `stdout`.  Try: `2` for `stderr` or `my_report.out` to save it in a file
-* `text` means save the report in text format.  Try: `html` for html output, but save it to `my_report.html`
+* `top` means start collection at the given node: `top`.  
+   Try this: `top.cpu.core0.dispatch`
+* `reports/core_stats.yaml` is the content file.  
+   Try this: `reports/dhry_report.yaml`
+* `1` means send the report to `stdout`.  
+   Try this: `2` for `stderr` or `my_report.out` to save it in a file
+* `text` means save the report in text format.  
+   Try this: `html` for html output, but save it to `my_report.html`.
 
+Other example to try:
+```
+# Supply the --report option as many times as needed
+% ./olympia --report "top.cpu.core0.dispatch" reports/core_stats.yaml dispatch_stats.text text  \
+            --report "top.cpu.core0.rob"      reports/core_stats.yaml rob_stats.text      text  \
+            --report "top.cpu.core0"          reports/core_stats.yaml core0_stats.text    text  \
+            --workload traces/dhry_riscv.zstf -i1M
+```
+
+The above example generates a single report using a content file.  Using a definitions file, more report control can be added.  Included in Olympia is a core report definition file `core_report.def` in the `reports` directory.  In this definition file, there are two reports expected to be generated: 
+
+1. A report for the entire workload
+1. A report started after a certain number of instructions have elapsed
+
+The definition file:
+```
+% cat reports/core_report.def
+content:
+  # Report1: Start from time/inst == 0 and collect everything
+  report:
+    pattern:   top
+    def_file:  reports/core_stats.yaml
+    dest_file: %OUT_BASE%.%OUT_FORMAT%
+    format:    %OUT_FORMAT%
+  # Report1: Start from inst == INST_START
+  report:
+    pattern:   top
+    def_file:  reports/core_stats.yaml
+    dest_file: %OUT_BASE%_delayed.%OUT_FORMAT%
+    format:    %OUT_FORMAT%
+    trigger:
+      start:   cpu.core0.rob.stats.total_number_retired >= %INST_START%
+```
+The `report` keyword starts a new report, at the given `pattern` using the content file `core_stats.yaml`.  
+
+Each report has a given destination file (`dest_file`) and format (`format`), but the names are replace strings. Anything defined in `%%` are keywords expected to be replaced at simulation runtime using the command line option `--report-yaml-replacements <placeholder_name> <value> [<placeholder_name> <value>]`.  This is handy when a performance architect is running an experiment on many workloads.
+
+Finally, the second report generated is different from the first in that it is _triggered_ to start statistics/counter collection at the given `start`.  In this case, when the total number of retired instructions is equal to or exceeds the replaced `INST_START` the report will begin.
+
+Here's an example of how to use a report definition file:
+```
+% ./olympia --report reports/core_report.def \
+            --report-yaml-replacements OUT_BASE dhry_1M_insts OUT_FORMAT text INST_START 100k \
+            --workload traces/dhry_riscv.zstf -i 1M 
+```
+This command will generate reports `dhry_1M_insts.text` and `dhry_1M_insts_delayed.text`.  Diff these files to notice the difference in stats, particularly in instruction count (it will be 100K fewer):
+```
+%  diff -y dhry_1M_insts.text dhry_1M_insts_delayed.text | grep total_number_retired
+          total_number_retired = 1000000		      |	          total_number_retired = 900000
+```
+Command line broken option broken down:
+* Option `--report reports/core_report.def`: Use the definition file for report generation.
+  Note the lack of other options as compared to the previous example
+* Option `--report-yaml-replacements OUT_BASE dhry_1M_insts OUT_FORMAT text INST_START 100k`.
+  Replace `OUT_BASE` in the definition file with `dhry_1M_insts`
+  Replace `OUT_FORMAT` in the definition file with `text`
+  Replace `INST_START` in the definition file with `100k`
 
 ### Time Series Report Generation
-
+TBD
 
 ### Pipeout Generation
-
+TBD
