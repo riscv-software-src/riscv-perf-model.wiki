@@ -185,7 +185,9 @@ Other example to try:
             --workload traces/dhry_riscv.zstf -i1M
 ```
 
-The above example generates a single report using a content file.  Using a definitions file, more report control can be added.  Included in Olympia is a core report definition file `core_report.def` in the `reports` directory.  In this definition file, there are two reports expected to be generated: 
+The above example generates a single report using a content file.  Using a definitions file, more report control can be added.  
+
+Included in Olympia is a core report definition file `core_report.def` in the `reports` directory.  In this definition file, there are two reports expected to be generated: 
 
 1. A report for the entire workload
 1. A report started after a certain number of instructions have elapsed
@@ -194,13 +196,13 @@ The definition file:
 ```
 % cat reports/core_report.def
 content:
-  # Report1: Start from time/inst == 0 and collect everything
+  # Report 1: Start from time/inst == 0 and collect everything
   report:
     pattern:   top
     def_file:  reports/core_stats.yaml
     dest_file: %OUT_BASE%.%OUT_FORMAT%
     format:    %OUT_FORMAT%
-  # Report1: Start from inst == INST_START
+  # Report 2: Start from inst == INST_START
   report:
     pattern:   top
     def_file:  reports/core_stats.yaml
@@ -213,7 +215,7 @@ The `report` keyword starts a new report, at the given `pattern` using the conte
 
 Each report has a given destination file (`dest_file`) and format (`format`), but the names are replace strings. Anything defined in `%%` are keywords expected to be replaced at simulation runtime using the command line option `--report-yaml-replacements <placeholder_name> <value> [<placeholder_name> <value>]`.  This is handy when a performance architect is running an experiment on many workloads.
 
-Finally, the second report generated is different from the first in that it is _triggered_ to start statistics/counter collection at the given `start`.  In this case, when the total number of retired instructions is equal to or exceeds the replaced `INST_START` the report will begin.
+Finally, the second report generated is different from the first in that it is _triggered_ to start statistics/counter collection at the given `start`.  In this case, when the total number of retired instructions is equal to or exceeds the replaced `INST_START` the report will begin.  For more information on triggers, [see this README](https://github.com/sparcians/map/blob/master/sparta/example/CoreModel/SubreportTriggers.txt) in the Sparta Modeling Framework repository.
 
 Here's an example of how to use a report definition file:
 ```
