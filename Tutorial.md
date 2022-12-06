@@ -138,6 +138,8 @@ To run an architecture, supply the name of the architecture to the `--arch <arch
 
 By default, `olympia` runs the `small_core` architecture.
 
+The main difference between each of the cores is the width of the machine and the number of ALU/FPU/BR units.
+
 ### Report Generation
 One of the most powerful features of the Sparta Modeling Framework is the ability to generate precise reports in a multitude of formats.  Reports are the first insight to how an application (trace) is performing on a given modeled architecture.  
 
@@ -225,10 +227,10 @@ Here's an example of how to use a report definition file:
 ```
 This command will generate reports `dhry_1M_insts.text` and `dhry_1M_insts_delayed.text`.  Diff these files to notice the difference in stats, particularly in instruction count (it will be 100K fewer):
 ```
-%  diff -y dhry_1M_insts.text dhry_1M_insts_delayed.text | grep total_number_retired
+% diff -y dhry_1M_insts.text dhry_1M_insts_delayed.text | grep total_number_retired
           total_number_retired = 1000000		      |	          total_number_retired = 900000
 ```
-Command line broken option broken down:
+Command line option break down:
 * Option `--report reports/core_report.def`: Use the definition file for report generation.
   Note the lack of other options as compared to the previous example
 * Option `--report-yaml-replacements OUT_BASE dhry_1M_insts OUT_FORMAT text INST_START 100k`.
@@ -236,8 +238,115 @@ Command line broken option broken down:
   Replace `OUT_FORMAT` in the definition file with `text`
   Replace `INST_START` in the definition file with `100k`
 
+Report content files are very flexible in the types of expressions that can be written.  For example, since the trace is Dhrystone, a report that provides a DMIPs calculation would be very helpful.  
+
+Included in Olympia, is a report content file called `reports/dhry_report.yaml` that calculates DMIPs for this example model:
+```
+content:
+  top:
+    "cpu.core0.rob.stats.ipc" : "IPC"
+
+    # Assuming 1 iteration is about 265 instructions, calculate the
+    # cycles per iteration
+    "265 / cpu.core0.rob.stats.ipc" : "Cycles Per Iteration"
+
+    # Assume a 1MHz part, determine the iterations per second
+    "1e6 / (265 / cpu.core0.rob.stats.ipc)" : "Iterations Per Second"
+
+    # Assume a 1MHz part, determine the DMIPs based on the VAX 1780
+    # achieving a 1757 Dhrystones per second score
+    "(1e6 / (265 / cpu.core0.rob.stats.ipc)) / 1757" : "DMIPS Per MHz"
+```
+
+In the report content YAML file are name/value pairs that are of the form `<expression> : <final stat name>`.  Sparta will parse the expression and determine if it is something to be evaluated or resolves to already existing statistic in the model ([read about Sparta Statistical Expressions](https://sparcians.github.io/map/report_def_format.html#report_def_expressions)).
+
+Running this report is the same as the previous example:
+
+```
+% ./olympia --report "" reports/dhry_report.yaml 1 text  --workload traces/dhry_riscv.zstf
+
+... output
+
+Report "reports/dhry_report.yaml on _SPARTA_global_node_" [0,2230144]
+    IPC = 1.07169
+    Cycles Per Iteration = 247.273
+    Iterations Per Second = 4044.12
+    DMIPS Per MHz = 2.30172
+
+```
+Here collection node is blank `""` since the report itself specifies `top`. 
+
+To see the impact of "larger" cores on this trace, try the following commands and notice the improvement in performance.  Remember that `olympia` _defaults_ to the `small_core` "architecture."
+```
+% ./olympia                    --report "" reports/dhry_report.yaml small_core_dhry.text text  --workload traces/dhry_riscv.zstf 
+% ./olympia --arch medium_core --report "" reports/dhry_report.yaml medium_core_dhry.text text --workload traces/dhry_riscv.zstf 
+% ./olympia --arch big_core    --report "" reports/dhry_report.yaml big_core_dhry.text text    --workload traces/dhry_riscv.zstf
+% grep DMIPS *.text | column -t | sort  -r
+small_core_dhry.text:   DMIPS  Per  MHz  =  2.30172
+medium_core_dhry.text:  DMIPS  Per  MHz  =  2.59233
+big_core_dhry.text:     DMIPS  Per  MHz  =  2.65948
+```
+
 ### Time Series Report Generation
-TBD
+
+Running workloads through a performance simulator can show varying effects on IPC.  For example, if a workload is 10M instructions, there might "pockets" of high IPC performance followed by low performance.  Overall, however, the IPC will average out to something in between.  This can be misleading and "hide" potential performance bottlenecks.  
+
+Generating a time series report can help find where those "ups" and "downs" are in time.  Time series reports should always be generated using a constant such as instruction count since from one run to another this will remain the same -- the simulator will always get through 10M instructions for example.  
+
+Time series reports are generated only in `csv` format and can be generated only by using a report definition file (see examples above for information regarding report definition files).  
+
+Included in `olympia` is the report definition file `reports/core_timeseries.def` to make a time series report:
+```
+% cat reports/core_timeseries.def
+content:
+  report:
+    pattern: _global
+    def_file: reports/core_stats.yaml
+    dest_file: %OUT_BASE%_time_series_all.csv
+    format: csv
+    trigger:
+      update-count: top.cpu.core0.rob.stats.total_number_retired %TS_PERIOD%
+```
+Using the similar command line as above, generate a time series report for every 100K instructions:
+```
+% ./olympia --report reports/core_timeseries.def \
+            --report-yaml-replacements OUT_BASE dhry_2M_insts TS_PERIOD 100k \
+            --workload traces/dhry_riscv.zstf
+```
+This will generate a file called `dhry_2M_insts_time_series_all.csv` with roughly over 20 lines.  To view this `csv` file, either import it into a spreadsheet and plot it or try using the given `plot_ts.py` script (requires `pandas` and `matplotlib`):
+```
+python3 reports/plot_ts.py dhry_2M_insts_time_series_all.csv
+```
+The script is set up to only show a few stats from the `csv` file.  Add more stats to the python script as needed.
+
+Try this:
+```
+% ./olympia --arch small_core \
+   --report reports/core_timeseries.def \
+   --report-yaml-replacements OUT_BASE dhry_2M_insts_small TS_PERIOD 100k \
+   --workload traces/dhry_riscv.zstf 
+
+% ./olympia --arch big_core \
+   --report reports/core_timeseries.def \
+   --report-yaml-replacements OUT_BASE dhry_2M_insts_big TS_PERIOD 100k \
+   --workload traces/dhry_riscv.zstf 
+
+% python3 reports/plot_ts.py \
+     dhry_2M_insts_small_time_series_all.csv \
+     dhry_2M_insts_big_time_series_all.csv
+```
 
 ### Pipeout Generation
-TBD
+
+As documented in the main [README.md](https://github.com/riscv-software-src/riscv-perf-model#generate-and-view-a-pipeout) of the RISC-V Performance Model, `olympia` can generate data for Sparta's pipeline viewing tools.  
+
+```
+% ./olympia -z small_core_pipeout --workload traces/dhry_riscv.zstf -i 100K
+% python $MAP_BASE/helios/pipeViewer/pipe_view/argos.py -d small_core_pipeout -l ../layouts/small_core.alf
+
+% ./olympia --arch medium_core -z medium_core_pipeout --workload traces/dhry_riscv.zstf -i 100K
+% python $MAP_BASE/helios/pipeViewer/pipe_view/argos.py -d medium_core_pipeout -l ../layouts/medium_core.alf
+
+% ./olympia --arch big_core -z big_core_pipeout --workload traces/dhry_riscv.zstf -i 100K
+% python $MAP_BASE/helios/pipeViewer/pipe_view/argos.py -d big_core_pipeout -l ../layouts/big_core.alf
+```
