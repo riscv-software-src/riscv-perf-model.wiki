@@ -1,4 +1,4 @@
-# How to use the Olympia RiSC-V Performance Model
+# How to use the RISC-V Performance Model
 
 This wiki will describe provide an overview of general use of the Olympia RiSC-V Performance Model starting with trace generation through example performance debugging.
 
