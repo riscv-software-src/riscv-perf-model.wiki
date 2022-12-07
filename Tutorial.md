@@ -4,7 +4,7 @@ This wiki describes a general overview of the RISC-V Performance Model (olympia)
 
 ## What Olympia is
 
-As described in the [README.md](https://github.com/riscv-software-src/riscv-perf-model/blob/master/README.md) of the main Olympia page, Olympia is a Performance Model for the RISC-V community as an example of an Out-of-Order RISC-V CPU Performance Model based on the [Sparta Modeling Framework](https://github.com/sparcians/map/tree/master/sparta).  
+As described in the [README.md](https://github.com/riscv-software-src/riscv-perf-model/blob/master/README.md) of the main Olympia page, Olympia is a Performance Model written in C++ for the RISC-V community as an example of an Out-of-Order RISC-V CPU Performance Model based on the [Sparta Modeling Framework](https://github.com/sparcians/map/tree/master/sparta).  
 
 The pipeline design is very rudimentary, with a simple Fetch, Decode, Rename, Dispatch and Execution blocks in the main pipeline.  The memory system consists of a simple in-order load/store pipeline coupled to a simple bus interface unit communicating with a very simple memory subsystem.  The design layout is very similar to the [Sparta Core Example](https://sparcians.github.io/map/core_example.html).
 
