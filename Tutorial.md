@@ -1,4 +1,4 @@
-# How to use the RISC-V Performance Model
+# How to use the RISC-V C++ Performance Model
 
 This wiki describes a general overview of the RISC-V Performance Model (olympia) as well as trace, report, and pipeline viewing generation. 
 
