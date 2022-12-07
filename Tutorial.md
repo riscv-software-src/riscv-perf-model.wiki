@@ -1,6 +1,6 @@
 # How to use the RISC-V Performance Model
 
-This wiki will describe provide an overview of general use of the Olympia RiSC-V Performance Model starting with trace generation through example performance debugging.
+This wiki describes a general overview of the RISC-V Performance Model (olympia) as well as trace, report, and pipeline viewing generation. 
 
 ## What Olympia is
 
@@ -257,11 +257,9 @@ content:
     # achieving a 1757 Dhrystones per second score
     "(1e6 / (265 / cpu.core0.rob.stats.ipc)) / 1757" : "DMIPS Per MHz"
 ```
-
 In the report content YAML file are name/value pairs that are of the form `<expression> : <final stat name>`.  Sparta will parse the expression and determine if it is something to be evaluated or resolves to already existing statistic in the model ([read about Sparta Statistical Expressions](https://sparcians.github.io/map/report_def_format.html#report_def_expressions)).
 
 Running this report is the same as the previous example:
-
 ```
 % ./olympia --report "" reports/dhry_report.yaml 1 text  --workload traces/dhry_riscv.zstf
 
