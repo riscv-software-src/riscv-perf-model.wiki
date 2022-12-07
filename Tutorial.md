@@ -85,7 +85,7 @@ More on analyzing such as example later in the tutorial.
 
 Run the provided trace of Dhrystone on the simulator, specifically from the build directory where the `olympia` binary resides:
 ```
-% ./olympia ../trace/dhry_riscv.zstf --auto-summary on
+% ./olympia traces/dhry_riscv.zstf --auto-summary on
 ```
 This will run the _default configuration_ of `olympia` on 2.3 million instructions of Dhrystone trace in roughly 6 seconds.  
 
