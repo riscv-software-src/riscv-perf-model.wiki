@@ -132,7 +132,7 @@ The `include` statement allows `big_core` to build on top of `medium_core`, etc.
 
 To run an architecture, supply the name of the architecture to the `--arch <arch_name>` command line:
 ```
-./olympia --arch medium_core traces/dhry_riscv.zstf
+% ./olympia --arch medium_core traces/dhry_riscv.zstf
 ```
 `olympia` automatically looks in the `arches` directory ([defined here](https://github.com/riscv-software-src/riscv-perf-model/blob/86e335ab4d458d5c47e15ca64b9157b7c2971ebe/sim/main.cpp#L34)) to look for named architectures.
 
@@ -348,3 +348,103 @@ As documented in the main [README.md](https://github.com/riscv-software-src/risc
 % ./olympia --arch big_core -z big_core_pipeout --workload traces/dhry_riscv.zstf -i 100K
 % python $MAP_BASE/helios/pipeViewer/pipe_view/argos.py -d big_core_pipeout -l ../layouts/big_core.alf
 ```
+
+## Putting it All Together 
+
+At this juncture, familiarity with olympia's parameter manipulation, architecture differences, report generation, and pipeout generation will  enable a performance architect to begin performance analysis.
+
+### Making Dhrystone Run Faster
+
+Running the dhrystone trace on Olympia using the small core architecture has a very low performance score:
+```
+% ./olympia --workload traces/dhry_riscv.zstf --report "" reports/dhry_report.yaml 1 text 
+...
+Report "reports/dhry_report.yaml on _SPARTA_global_node_" [0,2230144]
+    IPC = 1.07169
+    Cycles Per Iteration = 247.273
+    Iterations Per Second = 4044.12
+    DMIPS Per MHz = 2.30172
+``` 
+But what is the cause of this low performance?  Begin by looking at a core report, specifically, starting with `dispatch`'s stall conditions (where out-of-"orderness" begins)
+```
+% ./olympia --workload traces/dhry_riscv.zstf --report top.cpu.core0.dispatch reports/core_stats.yaml 1 text
+...
+Report "reports/core_stats.yaml on top.cpu.core0.dispatch" [0,2230144]
+...
+    stall_alu_busy = 499991
+    stall_fpu_busy = 0
+    stall_br_busy = 0
+    stall_lsu_busy = 940119
+    stall_no_rob_credits = 0
+    stall_not_stalled = 790033
+...
+```
+Notice that `dispatch` stalled on just two main unit clusters: ALU and LSU.  The small core archiecture is as follows:
+```
+top.cpu.core0.extension.core_extensions:
+  execution_topology:
+    [["alu", "1"],
+     ["fpu", "1"],
+     ["br",  "1"]]
+```
+It only contains 1 ALU.  Perhaps if the number of ALUs were increased, performance would increase?  There are two ways to try that experiment:
+1. Supply a new execution topology on the command line
+1. Use the `medium_core` architecture, but that also increase the width of the machine and the DL1 cache size
+
+First, try increasing the ALU count to 2.  This will require the forwarding paths (scoreboards) to include the new ALU:
+```
+% cat > alu2.yaml
+top.cpu.core0.extension.core_extensions:
+  execution_topology:
+    [["alu", "2"],
+     ["fpu", "1"],
+     ["br",  "1"]]
+
+top.cpu.core0.rename.scoreboards:
+  # From
+  # |
+  # V
+  integer.params.latency_matrix: |
+    [["",     "alu0", "alu1", "fpu0", "fpu1", "br0"],   # <-- TO
+     ["alu0",    "1",    "1",    "1",    "1",   "1"],
+     ["alu1",    "1",    "1",    "1",    "1",   "1"],
+     ["fpu0",    "1",    "1",    "1",    "1",   "1"],
+     ["fpu1",    "1",    "1",    "1",    "1",   "1"],
+     ["br0",     "1",    "1",    "1",    "1",   "1"]]
+
+  float.params.latency_matrix: |
+    [["",     "alu0", "alu1", "fpu0", "fpu1", "br0"],   # <-- TO
+     ["alu0",    "1",    "1",    "1",    "1",   "1"],
+     ["alu1",    "1",    "1",    "1",    "1",   "1"],
+     ["fpu0",    "1",    "1",    "1",    "1",   "1"],
+     ["fpu1",    "1",    "1",    "1",    "1",   "1"],
+     ["br0",     "1",    "1",    "1",    "1",   "1"]]
+<ctrl-D>
+% ./olympia -c alu2.yaml --workload traces/dhry_riscv.zstf --report "top.cpu.core0.dispatch" reports/core_stats.yaml 1 text
+...
+Report "reports/core_stats.yaml on top.cpu.core0.dispatch" [0,2120142]
+    stall_alu_busy = 0
+    stall_fpu_busy = 0
+    stall_br_busy = 0
+    stall_lsu_busy = 1170104
+    stall_no_rob_credits = 0
+    stall_not_stalled = 950037
+...
+```
+Hooray!  The ALU stalls disappeared! Now, compare the old vs new dhrystone DMIPs results:
+```
+% ./olympia              --workload traces/dhry_riscv.zstf --report "" reports/dhry_report.yaml dhry_1_alu.text text
+% ./olympia -c alu2.yaml --workload traces/dhry_riscv.zstf --report "" reports/dhry_report.yaml dhry_2_alu.text text
+% diff -y dhry_1_alu.text dhry_2_alu.text | grep DMIP
+    DMIPS Per MHz = 2.30172             |	    DMIPS Per MHz = 2.42114
+```
+DMIPs improved.  But can it be made better?  Dhrystone is a very ALU intensive benchmark.  Adding more ALUs should help... and it does.  Running the big core design, which has a 6 ALUs give Dhystone a big boost:
+```
+% ./olympia --arch big_core --workload traces/dhry_riscv.zstf --report "" reports/dhry_report.yaml dhry_big_core.text text
+% diff -y dhry_1_alu.text  dhry_big_core.text | grep DMIP
+    DMIPS Per MHz = 2.30172	      |	    DMIPS Per MHz = 2.65948
+```
+
+## Conclusion
+
+Olympia is still a very simple simulator with no operand dependency tracking (yet), no branch prediction, no icache, no execution pipelining, and a very simple load/store unit.  But this simulation platform opens the door to micro-architectural exploration, analysis, and next generation modeling practices.
