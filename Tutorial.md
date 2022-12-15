@@ -55,7 +55,7 @@ Traces can be extended to include registers and their values per instruction, PT
 
 Running a trace (expected extension `zstf` or `stf`) on Olympia is as simple as providing the trace to the simulator:
 ```
-% ./olympia trace_file.zstf
+% ./olympia <trace_file>.zstf
 ```
 Olympia does, however, support [simple JSON input files](https://github.com/riscv-software-src/riscv-perf-model/tree/master/traces#json-inputs) as well.  This is handy if a performance architect is interested in a simple what-if analysis, like load-to-use latency:
 ```
@@ -77,7 +77,7 @@ Olympia does, however, support [simple JSON input files](https://github.com/risc
 ```
 Running this JSON file on olympia with "infinite caches" gives a general idea of the latency from load issue time to the `add` execution time.
 ```
-% ./olympia -p top.cpu.core0.lsu.params.dl1_always_hit true load_add_dependency.json
+./olympia -p top.cpu.core0.lsu.params.dl1_always_hit true load_add_dependency.json
 ```
 More on analyzing such as example later in the tutorial.
 
@@ -85,7 +85,7 @@ More on analyzing such as example later in the tutorial.
 
 Run the provided trace of Dhrystone on the simulator, specifically from the build directory where the `olympia` binary resides:
 ```
-% ./olympia traces/dhry_riscv.zstf --auto-summary on
+./olympia traces/dhry_riscv.zstf --auto-summary on
 ```
 This will run the _default configuration_ of `olympia` on 2.3 million instructions of Dhrystone trace in roughly 6 seconds.  
 
@@ -93,34 +93,36 @@ This will run the _default configuration_ of `olympia` on 2.3 million instructio
 
 Each unit in Olympia has parameters that it uses at startup/runtime to change/manipulate behavior.  A comprehensive list of parameters can be viewed using the following command line options:
 ```
-% ./olympia --no-run <parameter option>
-  --show-parameters     # Dump to the console the parameters found in the tree
-  --write-final-config <config name>.yaml          # Dump the final parameters to a YAML file
-  --write-final-config-verbose  <config name>.yaml # Dump the final parameters to a YAML file with descriptions
+./olympia --no-run <parameter option>
+#  --show-parameters                                # Dump to the console the parameters found in the tree
+#  --write-final-config <config name>.yaml          # Dump the final parameters to a YAML file
+#  --write-final-config-verbose  <config name>.yaml # Dump the final parameters to a YAML file with descriptions
 ```
 `--no-run` is handy to prevent the simulator from complaining that no workload was provided.
 
 Parameters can be changed on the command line using the `-p` option or via a configuration YAML file allowing for a list of parameters:
 ```
 # Set the Dispatch Queue Depth
-% ./olympia -p top.cpu.core0.dispatch.params.dispatch_queue_depth 12 traces/dhry_riscv.zstf
-
-% cat > dipatch_params.yaml
+./olympia -p top.cpu.core0.dispatch.params.dispatch_queue_depth 12 traces/dhry_riscv.zstf
+```
+Create a configuration file and run it.
+```
+cat > dipatch_params.yaml
 top:
     cpu.core0.dispatch.params.dispatch_queue_depth: 12
     cpu.core0.dispatch.params.num_to_dispatch: 3
-<ctrl-D>
-% ./olympia -c dipatch_params.yaml traces/dhry_riscv.zstf
+# <ctrl-D>
+./olympia -c dipatch_params.yaml traces/dhry_riscv.zstf
 ```
 ### Running Architectures
 Architectures are another methodology to group parameters together that represent an architecture configuration.  In Olympia, three made-up architectures are provided:
 ```
-% ls arches/*.yaml
-big_core.yaml  medium_core.yaml  small_core.yaml
+ls arches/*.yaml
+# big_core.yaml  medium_core.yaml  small_core.yaml
 ```
 Each architecture builds on top of the previous one:
 ```
-% head -8 arches/big_core.yaml 
+head -8 arches/big_core.yaml 
 #
 # Set up the pipeline for a 8-wide machine
 #
@@ -132,7 +134,7 @@ The `include` statement allows `big_core` to build on top of `medium_core`, etc.
 
 To run an architecture, supply the name of the architecture to the `--arch <arch_name>` command line:
 ```
-% ./olympia --arch medium_core traces/dhry_riscv.zstf
+./olympia --arch medium_core traces/dhry_riscv.zstf
 ```
 `olympia` automatically looks in the `arches` directory ([defined here](https://github.com/riscv-software-src/riscv-perf-model/blob/86e335ab4d458d5c47e15ca64b9157b7c2971ebe/sim/main.cpp#L34)) to look for named architectures.
 
@@ -181,10 +183,10 @@ The command line option `--report` broken down:
 Other example to try:
 ```
 # Supply the --report option as many times as needed
-% ./olympia --report "top.cpu.core0.dispatch" reports/core_stats.yaml dispatch_stats.text text  \
-            --report "top.cpu.core0.rob"      reports/core_stats.yaml rob_stats.text      text  \
-            --report "top.cpu.core0"          reports/core_stats.yaml core0_stats.text    text  \
-            --workload traces/dhry_riscv.zstf -i1M
+./olympia --report "top.cpu.core0.dispatch" reports/core_stats.yaml dispatch_stats.text text  \
+          --report "top.cpu.core0.rob"      reports/core_stats.yaml rob_stats.text      text  \
+          --report "top.cpu.core0"          reports/core_stats.yaml core0_stats.text    text  \
+          --workload traces/dhry_riscv.zstf -i1M
 ```
 
 The above example generates a single report using a content file.  Using a definitions file, more report control can be added.  
@@ -221,9 +223,9 @@ Finally, the second report generated is different from the first in that it is _
 
 Here's an example of how to use a report definition file:
 ```
-% ./olympia --report reports/core_report.def \
-            --report-yaml-replacements OUT_BASE dhry_1M_insts OUT_FORMAT text INST_START 100k \
-            --workload traces/dhry_riscv.zstf -i 1M 
+./olympia --report reports/core_report.def \
+          --report-yaml-replacements OUT_BASE dhry_1M_insts OUT_FORMAT text INST_START 100k \
+          --workload traces/dhry_riscv.zstf -i 1M 
 ```
 This command will generate reports `dhry_1M_insts.text` and `dhry_1M_insts_delayed.text`.  Diff these files to notice the difference in stats, particularly in instruction count (it will be 100K fewer):
 ```
@@ -276,9 +278,12 @@ Here collection node is blank `""` since the report itself specifies `top`.
 
 To see the impact of "larger" cores on this trace, try the following commands and notice the improvement in performance.  Remember that `olympia` _defaults_ to the `small_core` "architecture."
 ```
-% ./olympia                    --report "" reports/dhry_report.yaml small_core_dhry.text text  --workload traces/dhry_riscv.zstf 
-% ./olympia --arch medium_core --report "" reports/dhry_report.yaml medium_core_dhry.text text --workload traces/dhry_riscv.zstf 
-% ./olympia --arch big_core    --report "" reports/dhry_report.yaml big_core_dhry.text text    --workload traces/dhry_riscv.zstf
+./olympia                    --report "" reports/dhry_report.yaml small_core_dhry.text text  --workload traces/dhry_riscv.zstf &
+./olympia --arch medium_core --report "" reports/dhry_report.yaml medium_core_dhry.text text --workload traces/dhry_riscv.zstf &
+./olympia --arch big_core    --report "" reports/dhry_report.yaml big_core_dhry.text text    --workload traces/dhry_riscv.zstf &
+```
+Look at the DMIPs
+```
 % grep DMIPS *.text | column -t | sort  -r
 small_core_dhry.text:   DMIPS  Per  MHz  =  2.30172
 medium_core_dhry.text:  DMIPS  Per  MHz  =  2.59233
@@ -307,9 +312,9 @@ content:
 ```
 Using the similar command line as above, generate a time series report for every 100K instructions:
 ```
-% ./olympia --report reports/core_timeseries.def \
-            --report-yaml-replacements OUT_BASE dhry_2M_insts TS_PERIOD 100k \
-            --workload traces/dhry_riscv.zstf
+./olympia --report reports/core_timeseries.def \
+          --report-yaml-replacements OUT_BASE dhry_2M_insts TS_PERIOD 100k \
+          --workload traces/dhry_riscv.zstf
 ```
 This will generate a file called `dhry_2M_insts_time_series_all.csv` with roughly over 20 lines.  To view this `csv` file, either import it into a spreadsheet and plot it or try using the given `plot_ts.py` script (requires `pandas` and `matplotlib`):
 ```
