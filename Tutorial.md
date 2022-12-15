@@ -63,7 +63,7 @@ Olympia does, however, support [simple JSON input files](https://github.com/risc
     {
         "mnemonic": "lw",
         "rs1": 4,
-        "rs2": 3,
+        "rd": 5,
         "imm": 100,
         "vaddr" : "0xdeadbeef"
     }
