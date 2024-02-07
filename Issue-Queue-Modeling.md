@@ -149,3 +149,6 @@ So by default, the sorting order is first in first out, if one toggles it via th
 top.cpu.core0.execute.iq0.params.in_order_issue: False
 ```
 So the above would turn `iq0`'s `ready_queue_` to process oldest first, if `in_order_issue` is not set or set to `True` then first in first out will be used.
+
+## Limitations
+Currently we only have a 1 dispatcher to 1 issue queue mapping by default, but in the future we would like to have the ability to define which dispatchers map to which issue queues.
