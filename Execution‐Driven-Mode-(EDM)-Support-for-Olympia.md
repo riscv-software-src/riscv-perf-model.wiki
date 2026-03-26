@@ -542,9 +542,7 @@ namespace olympia::edm
         // Looks up accessor from pending_branch_events_[checkpoint.iss_uid].
         // Clears all pending_branch_events_ entries younger than
         // checkpoint.iss_uid.
-        void flush(CoreId, core_id, HartId hart_id, const EDMCImplementation ### Implmementation API and Datastr strucuture design:
-
-The se are some initlaaal design of how the differnt ent files and the s, datastru structurses being used and the apid  design would llook like. It is stiThey can change during implementation dpendepending upon the reuquirements.heckpoint & checkpoint) override;
+        void flush(CoreId, core_id, HartId hart_id, const EDMCheckpoint & checkpoint) override;
 
         // Calls cosim_->getPc(CORE_ID, HART_ID) then setPc.
         void setPc(CoreId core_id, HartId hart_id, Addr pc) override;
