@@ -45,3 +45,18 @@ However, this execution is non-binding:
 - __Pending Events:__ Instructions are held in a pending state until the Olympia's Reorder Buffer does not explicitly commits them. 
 - __Explicit Commitment:__ The events are committed inside both olympia and the functional model only when olympia commits it inside its own pipeline and instructs the backend to also commit it. 
 - __Speculative Nature:__ This separation between the executor and the one directing the execution allows us to steer the functional model down towards speculative "wrong paths". If a mispredictions occurs; Olympia can trigger a  `flush` to revert the functional model to a specific checkpoint and resume from the correct path. This allows for a more real world cycle prediction for Olympia.
+
+## Implementation Details:
+
+In order to implement this backend agnostic architecture, the following files and classes have been defined:
+
+- `EDMInterface.hpp` : This class will contain the contract. This is a pure virtual interface that defines the mandatory methods (_step_, _commit_, _flush_ ) that any functional backend must implement.
+- `EDMTypes.hpp` : This contains the backend agnostic datastructures like _RegAccess_, _MemAccess_ and _InstructionInfo_ used to pass data from the backend to Olympia. This makes it such that when Olympia talks to the backend it would not know if the instruction is a `Event` ( for pegasus ) or an `InstrPac` (for whisper). We will translate these datatype into the `InstructionInfo` and then the `InstructionInfo` into `Inst` (olympia)
+
+   > `Event` is the class that stores the instruction in pegasus across its pipeline, similarly, `InstrPac` is for Whisper and `Inst` is for Olympia
+
+- `EDMInstGenerator` : This class extends Olympia's base `InstGenerator`. It would be defined inside the `core/InstGeneartor.hpp/.cpp` in Olympia, alongside the already existing `TraceInstGenerator` (for stf traces) and `JSONInstGenerator` ( for json ). 
+  The `EDMInstGenerator` class would implement and override the three functions : `getNextInst`, `isDone` and `reset`.
+
+- `EDMCheckpoint.hpp`: Defines the state-capture mechanism used to handle the functional model during branch mispredictions. Because Olympia operates with a speculative pipeline, it needs a way to "rewind" the functional model if a predicted path turns out to be incorrect.
+- `PegasusEDMAdapter.cpp` / `WhisperEDMAdapter.cpp` : These classes implement the `EDMInterface` and translate backend-specific logic into the common format required by Olympia.
