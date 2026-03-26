@@ -126,3 +126,63 @@ graph TB
     style PA fill:#2e7d32
     style WA fill:#2e7d32
 ```
+
+### Execution Flow
+
+__Normal Execution__
+
+```mermaid
+sequenceDiagram
+    participant F as Fetch
+    participant E as EDMInstGenerator
+    participant I as EDMInterface
+    participant P as Pegasus
+    
+    F->>E: getNextInst()
+    E->>I: step()
+    I->>P: step(core, hart)
+    P-->>I: EventAccessor
+    I-->>E: EDMInstructionInfo
+    
+    alt Is Branch
+        E->>E: saveCheckpoint_()
+    end
+    
+    E->>E: buildInst_()
+    E-->>F: InstPtr
+```
+
+__Speculative Execution__
+
+```mermaid
+sequenceDiagram
+    participant F as Fetch
+    participant E as EDMInstGenerator
+    participant I as EDMInterface
+    participant P as Pegasus
+    participant BP as BranchPredictor
+    
+    F->>E: getNextInst()
+    E->>I: step()
+    I->>P: step()
+    P-->>E: branch (next_pc=A, alt_pc=B)
+    E->>E: saveCheckpoint_(correct=A)
+    E-->>F: branch InstPtr
+    
+    F->>BP: predict()
+    BP-->>F: taken → B
+    
+    F->>E: getNextInst()
+    E->>I: stepWithOverridePc(B)
+    I->>P: step(core, hart, B)
+    P->>P: Execute at B (speculative)
+    P-->>E: speculative inst
+    E-->>F: InstPtr
+    
+    Note over F: Branch resolves - WRONG
+    
+    F->>E: reset(branch_inst)
+    E->>I: flush(checkpoint)
+    I->>P: flush(accessor)
+    P->>P: Rewind to checkpoint
+```
