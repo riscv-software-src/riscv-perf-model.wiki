@@ -15,6 +15,23 @@ The disadvantages include
 1. Slower simulation time
 1. The simulator must be _functionally_ correct 
 
+# Why EDM Matters
+
+
+Trace-driven simulation is fast and deterministic, but it cannot capture several important performance effects:
+
+1. **Speculative Execution:** When a branch is mispredicted, the processor fetches and executes instructions from the wrong path. These instructions pollute the instruction cache and data cache before the misprediction is detected. Traces only contain the correct path, so this effect is invisible.
+
+2. **Cache Pollution:** Wrong-path instructions bring data into the cache that wouldn't be there in a trace-driven simulation. This affects the hit/miss behavior of subsequent correct-path instructions.
+
+3. **Dynamic Behavior:** Real programs have dynamic behavior based on runtime conditions, interrupts, and exceptions. Traces are static snapshots of one execution.
+
+4. **Multi-core Effects:** In multi-core systems, threads interact through shared memory and caches. EDM can model these interactions more accurately.
+
+EDM enables Olympia to model these real-world effects, providing more accurate performance predictions for out-of-order processors with speculative execution.
+
+
+
 # Adding EDM Support to Olympia
 
 Initial discussion and issues related to this project:
