@@ -60,3 +60,52 @@ In order to implement this backend agnostic architecture, the following files an
 
 - `EDMCheckpoint.hpp`: Defines the state-capture mechanism used to handle the functional model during branch mispredictions. Because Olympia operates with a speculative pipeline, it needs a way to "rewind" the functional model if a predicted path turns out to be incorrect.
 - `PegasusEDMAdapter.cpp` / `WhisperEDMAdapter.cpp` : These classes implement the `EDMInterface` and translate backend-specific logic into the common format required by Olympia.
+
+## Diagrams
+
+Authored by [Komal Kumavat](https://github.com/kumavatkomal)
+
+```mermaid
+graph TB
+    subgraph "Layer 1: Olympia Pipeline"
+        F[Fetch]
+        D[Decode]
+        R[Rename]
+        Dis[Dispatch]
+        E[Execute]
+        ROB[ROB]
+    end
+    
+    subgraph "Layer 2: Instruction Generation"
+        IG[InstGenerator]
+        TIG[TraceInstGenerator]
+        JIG[JSONInstGenerator]
+        EIG[EDMInstGenerator]
+    end
+    
+    subgraph "Layer 3: EDM Integration NEW"
+        API[EDMInterface]
+        PA[PegasusAdapter]
+        WA[WhisperAdapter]
+    end
+    
+    subgraph "Layer 4: Functional Models"
+        PEG[Pegasus]
+        WHI[Whisper]
+    end
+    
+    F --> IG
+    IG --> TIG
+    IG --> JIG
+    IG --> EIG
+    EIG --> API
+    API --> PA
+    API --> WA
+    PA --> PEG
+    WA --> WHI
+    
+    style EIG fill:#2e7d32
+    style API fill:#2e7d32
+    style PA fill:#2e7d32
+    style WA fill:#2e7d32
+```
