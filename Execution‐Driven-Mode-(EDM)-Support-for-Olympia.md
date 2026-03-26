@@ -186,3 +186,435 @@ sequenceDiagram
     I->>P: flush(accessor)
     P->>P: Rewind to checkpoint
 ```
+
+## API and Data structure design:
+
+These are some inital design of how the different files, data structures being used and the api design would look like. They can change during implementation depending upon the requirements.
+
+__EDMTypes.hpp__
+
+```cpp
+namespace olympia::edm
+{
+    using Addr   = uint64_t;
+    using Opcode = uint32_t;
+
+    // Register and memory access records.
+    // this will be used by the  buildInst_()
+
+    struct RegAccess
+    {
+        uint32_t             reg_id   = 0;
+        std::string          reg_name;
+        std::vector<uint8_t> value;
+        std::vector<uint8_t> prev_value;
+    };
+
+    struct MemAccess
+    {
+        Addr                 paddr    = 0;
+        Addr                 vaddr    = 0;
+        size_t               size     = 0;
+        std::vector<uint8_t> value;
+        std::vector<uint8_t> prev_value; 
+        bool                 is_write = false;
+    };
+
+    // InstructionInfo - mapping 
+    // This is just there to show how this integrated with pegasus
+    // Returned by EDMInterface::step() and ::stepWithOverridePc().
+    // EventAccessor. Consumed by EDMInstGenerator::buildInst_() to create
+    // the Instr that will be used via Olympia
+    //
+    // Mapping the different functions / variables to the pegasus code 
+    //   pc            <- Event::getPc()
+    //   next_pc       <- Event::getNextPc()
+    //   alt_next_pc   <- Event::getAltNextPc()  (set only if branch)
+    //   opcode        <- Event::getOpcode()
+    //   opcode_size   <- Event::getOpcodeSize()
+    //   disasm        <- Event::getDisassemblyStr()
+    //   is_branch     <- Event::isChangeOfFlowEvent() || alt_next_pc valid
+    //   is_taken      <- Event::isChangeOfFlowEvent()
+    //   ends_sim      <- Event::isLastEvent()
+    //   is_wrong_path <- set by EDMInstGenerator when steering overrides // this is done via olympia - that is the decision maker here so that is my thought 
+    //   iss_uid       <- EventAccessor::getEuid() inside pegasus everytime an instruction is executed an  Event object is created and that event is assigned an id that increases => this number is a sequence number.
+
+    // When in the future we will do emd_->flush() = we will need the uuid to clear either all before that event or including that event
+    //   reg_reads     <- Event::getRegisterReads()
+    //   reg_writes    <- Event::getRegisterWrites()
+    //   mem_reads     <- Event::getMemoryReads()
+    //   mem_writes    <- Event::getMemoryWrites()
+
+    struct InstructionInfo
+    {
+        Addr        pc          = 0;
+        Addr        next_pc      = 0;
+        std::optional<Addr> alt_next_pc;
+
+        Opcode      opcode       = 0;
+        uint32_t    opcode_size  = 4; 
+        std::string disasm;
+
+        bool        is_branch       = false;
+        bool        is_taken        = false;
+        bool        is_store        = false;
+        bool        is_load         = false;
+        bool        ends_simulation = false;
+        bool        is_wrong_path   = false;
+
+        uint64_t    iss_uid = std::numeric_limits<uint64_t>::max();
+        
+		// For tracking the different register read and writes like CSR, Floating and integer  
+        std::vector<RegAccess> reg_reads;
+        std::vector<RegAccess> reg_writes;
+        
+        // For tracking the load/store read and write
+        std::vector<MemAccess> mem_reads;
+        std::vector<MemAccess> mem_writes;
+    };
+    
+    // This is something used to direct the speculative flow in Olympia
+    // check the yaml file at the end.
+    struct SteeringDecision
+    {
+        enum class Action {
+            STEP_NORMAL,         // call edm_->step()
+            STEP_WITH_OVERRIDE,  // call edm_->stepWithOverridePc(override_pc)
+            FLUSH_AND_RESUME,    // wrong-path budget exhausted, flush now
+        };
+
+        Action              action       = Action::STEP_NORMAL;
+        std::optional<Addr> override_pc; // set when STEP_WITH_OVERRIDE
+        bool                is_wrong_path = false;
+    };
+
+} 
+```
+
+__EDMCheckpoint.hpp__
+
+
+```cpp
+namespace olympia::edm
+{
+    // EDMCheckpoint
+    //
+    // Created by EDMInstGenerator::saveCheckpoint_() every time a
+    // branch instruction is fetched.
+    //
+    // Stored in EDMInstGenerator::checkpoint_queue_ (std::deque,
+    // front = oldest).
+    //
+    // Used by EDMInstGenerator::reset() to:
+    //   1. Find the right checkpoint by olympia_inst_uid
+    //   2. Call EDMInterface::flush(*this) → PegasusEDMAdapter looks
+    //      up the stored EventAccessor by iss_uid and calls
+    //      cosim_->flush(accessor, flush_younger_only=true)
+    //
+    // Puned from the front of the queue by pruneCheckpoints_() after
+    // commitInstruction() confirms the branch has retired.
+    //
+    //    small notes:
+    //   olympia_inst_uid  — matches Inst::getUniqueID() at branch fetch
+    //   iss_uid           — matches Event::getEuid() at branch fetch.
+    //                       PegasusEDMAdapter::pending_branch_events_
+    //                       maps this to the live EventAccessor, we need to assign this via Olympia to whisper ( being from 1, 0 is reserved )
+    //   branch_pc         — PC of the branch instruction itself
+    //   correct_path_pc   — what next_pc the ISS reported (correct path)
+    //   current_path_pc   — what we actually fetched next.
+    //                       == correct_path_pc in normal mode.
+    //                       == alt_next_pc in wrong-path injection mode.
+    //   is_wrong_path_injection — true if steering forced this branch
+    //                             down the wrong path deliberately.
+
+    struct EDMCheckpoint
+    {
+	    CoreId core_id                   = 0;
+	    HartId hart_id                   = 0;
+        uint64_t olympia_inst_uid        = 0;
+        uint64_t iss_uid       = std::numeric_limits<uint64_t>::max();
+        Addr     branch_pc               = 0;
+        Addr     correct_path_pc         = 0;
+        Addr     current_path_pc        = 0;
+        bool     is_wrong_path_injection = false;
+       
+        std::optional<EDMArchSnapshot> arch_snapshot;
+    };
+
+} 
+```
+
+__EDMInterface__ : 
+
+```cpp
+namespace olympia::edm
+{
+    // EDMInterface
+    //
+    // Pure virtual interface between EDMInstGenerator and any ISS
+    // backend (PegasusEDMAdapter, WhisperEDMAdapter, MockEDMBackend).
+    //
+    // Pegasus implementation is in PegasusEDMAdapter.
+    //
+    // Method → Pegasus mapping:
+    //
+    //  isFinished()
+    //      → cosim_->isSimulationFinished(CORE_ID, HART_ID)
+    //        reads PegasusState::SimState::sim_stopped
+    //
+    //  peekNextPc()
+    //      → cosim_->getPc(CORE_ID, HART_ID)
+    //        reads PegasusState::getPc() — zero side effects
+    //        called by EDMInstGenerator::preStepCheck_() BEFORE step()
+    //
+    //  step()
+    //      → cosim_->step(CORE_ID, HART_ID)
+    //        runs ActionGroup execution loop in PegasusCoSim::step()
+    //        returns EventAccessor → translated to EDMInstructionInfo
+    //        by eventToInfo_() inside the adapter
+    //
+    //  stepWithOverridePc(CORE_ID, HART_ID, override_pc)
+    //      → cosim_->step(CORE_ID, HART_ID, override_pc)
+    //        which calls setPc() then step()
+    //
+    //  commitInstruction(iss_uid)
+    //      → adapter looks up EventAccessor in pending_branch_events_
+    //        calls cosim_->commit(accessor)
+    //        → evt_pipeline->commitUpTo(euid) in PegasusCoSim
+    //
+    //  flush(checkpoint)
+    //      → adapter looks up EventAccessor by checkpoint.iss_uid
+    //        calls cosim_->flush(accessor, flush_younger_only=true)
+    //        → evt_pipeline->flush(euid, true, observer, state)
+
+    class EDMInterface
+    {
+      public:
+        virtual ~EDMInterface() = default;
+
+        // Returns true when ISS signals simulation complete.
+        // Called by EDMInstGenerator::isDone().
+        virtual bool isFinished(CoreId core_id, HartId hart_id) const = 0;
+
+        // Read current ISS PC with zero side effects.
+        // Called by EDMInstGenerator::preStepCheck_() every fetch cycle
+        // before any step() call.
+        // This is for determining whether we need to do speculative 
+        // execution or some other check to be run
+        virtual Addr peekNextPc(CoreId core_id, HartId hart_id) const = 0;
+
+        // Functionally execute the instruction at current ISS PC.
+        // Called by EDMInstGenerator::getNextInst() when
+        // SteeringDecision::STEP_NORMAL.
+        virtual EDMInstructionInfo step(CoreId core_id, HartId hart_id) = 0;
+
+        // Functionally execute at an explicit override PC.
+        // Called by EDMInstGenerator::getNextInst() when
+        // SteeringDecision::STEP_WITH_OVERRIDE.
+        // override_pc comes from EDMCheckpoint::current_path_pc
+        // (i.e. alt_next_pc from a prior branch EDMInstructionInfo).
+        virtual EDMInstructionInfo stepWithOverridePc(CoreId core_id, HartId hart_id ,Addr override_pc) = 0;
+
+        // Notify ISS that instruction has retired from Olympia ROB.
+        // Called by EDMInstGenerator::onRetire().
+        // Must be called in program order (oldest first).
+        virtual void commitInstruction(CoreId core_id , HartId hart_id , uint64_t iss_uid) = 0;
+
+        // Commit memory write(s) of a retired store.
+        virtual void commitStoreWrite(CoreId core_id , HartId hart_id, uint64_t iss_uid) = 0;
+
+        // Drop memory write(s) of a squashed store.
+        virtual void dropStoreWrite(CoreId core_id , HartId hart_id , uint64_t iss_uid) = 0;
+
+        // Revert ISS state to the branch checkpoint, flushing all
+        // younger uncommitted events.
+        // Called by EDMInstGenerator::reset().
+        // After this call, next peekNextPc() returns
+        // checkpoint.correct_path_pc.
+        virtual void flush(CoreId core_id, HartId hart_id, const EDMCheckpoint & checkpoint) = 0;
+
+        // Directly set ISS PC (used during reset path).
+        virtual void setPc(CoreId core_id, HartId hart_id , Addr pc) = 0;
+        
+        virtual std::optional<EDMCheckpoint> captureSnapshot(CoreId core_id, HartId hart_id) = 0;
+    };
+} 
+```
+
+__Pegasus Adapter that implements the EDMInterface__
+
+```cpp
+namespace olympia::edm
+{
+    // PegasusEDMAdapter
+    //
+    //   implements the  EDMInterface using PegasusCoSim as the ISS.
+    // Constructed by createEDMBackend("pegasus", workload, params).
+    //
+    // Owns cosim_ (PegasusCoSim).
+    // The ELF binary is loaded inside the PegasusCoSim constructor:
+    //   PegasusCoSim(ilimit, workload, params, db_file, snapshot)
+    //   → processParameter("top.extension.sim.workloads", workload)
+    //   By the time the constructor returns, the binary is loaded and
+    //   the ISS PC is at the ELF entry point.
+    //
+    // Key design point — EventAccessor storage:
+    //   cosim_->flush() requires an EventAccessor object, not just a
+    //   UID. So this adapter maintains:
+    //     pending_branch_events_: iss_uid → EventAccessor
+    //   populated in step() / stepWithOverridePc() for every branch
+    //   instruction. Entries removed in commitInstruction() and flush().
+    //
+    // Method → PegasusCoSim mapping:
+    //
+    //  isFinished()
+    //      cosim_->isSimulationFinished(CORE_ID, HART_ID)
+    //      reads PegasusState::SimState::sim_stopped
+    //
+    //  peekNextPc()
+    //      cosim_->getPc(CORE_ID, HART_ID)
+    //      reads PegasusState::getPc() directly — no execution
+    //
+    //  step()
+    //      cosim_->step(CORE_ID, HART_ID)
+    //      runs ActionGroup loop: fetch→translate→decode→execute
+    //      returns EventAccessor wrapping completed Event
+    //      → eventToInfo_(accessor) translates to EDMInstructionInfo
+    //      if branch: stores accessor in pending_branch_events_[iss_uid]
+    //
+    //  stepWithOverridePc(override_pc)
+    //      cosim_->step(CORE_ID, HART_ID, override_pc)
+    //      internally: setPc(override_pc) then step()
+    //      → same eventToInfo_ path as step()
+    //
+    //  commitInstruction(iss_uid)
+    //      look up accessor = pending_branch_events_[iss_uid]
+    //      cosim_->commit(accessor)
+    //      → evt_pipeline->commitUpTo(euid)
+    //      erase from pending_branch_events_
+    //
+    //  flush(checkpoint)
+    //      look up accessor = pending_branch_events_[checkpoint.iss_uid]
+    //      cosim_->flush(accessor, flush_younger_only=true)
+    //      → evt_pipeline->flush(euid, true, observer, state)
+    //      erase all pending_branch_events_ entries with uid >= checkpoint
+    //
+    //  commitStoreWrite / dropStoreWrite
+
+    class PegasusEDMAdapter : public EDMInterface
+    {
+      public:
+        // workload   — path to ELF binary (passed to PegasusCoSim)
+        // ilimit     — instruction count limit (UINT64_MAX = unlimited)
+        // params     — extra Pegasus sim params (processParameter calls)
+        // db_file    — SimDB output path ("" = no db)
+        // snapshot   — CherryPick checkpointer snapshot threshold
+        PegasusEDMAdapter(
+            const std::string & workload,
+            uint64_t ilimit = std::numeric_limits<uint64_t>::max(),
+            const std::map<std::string, std::string> & params = {},
+            const std::string & db_file = "",
+            size_t snapshot_threshold = 1000);
+
+
+        bool isFinished() const override;
+        Addr peekNextPc() const override;
+
+        // Calls cosim_->step(CORE_ID, HART_ID).
+        // Translates EventAccessor → EDMInstructionInfo via eventToInfo_.
+        // If result is branch, stores EventAccessor in
+        // pending_branch_events_[info.iss_uid].
+        EDMInstructionInfo step(CoreId core_id, HartId hart_id) override;
+
+        // Calls cosim_->step(CORE_ID, HART_ID, override_pc).
+        // Same post-processing as step().
+        EDMInstructionInfo stepWithOverridePc(CoreId core_id, HartId hart_id, Addr override_pc) override;
+
+        // Calls cosim_->commit(accessor).
+        // Looks up accessor from pending_branch_events_[iss_uid].
+        // Removes entry after commit.
+        void commitInstruction(CoreId core_id, HartId hart_id uint64_t iss_uid) override;
+
+        void commitStoreWrite(CoreId core_id, HartId hart_id , uint64_t iss_uid) override;
+        void dropStoreWrite(CoreId core_id, HartId hartId, uint64_t iss_uid) override;
+
+        // Calls cosim_->flush(accessor, flush_younger_only=true).
+        // Looks up accessor from pending_branch_events_[checkpoint.iss_uid].
+        // Clears all pending_branch_events_ entries younger than
+        // checkpoint.iss_uid.
+        void flush(CoreId, core_id, HartId hart_id, const EDMCImplementation ### Implmementation API and Datastr strucuture design:
+
+The se are some initlaaal design of how the differnt ent files and the s, datastru structurses being used and the apid  design would llook like. It is stiThey can change during implementation dpendepending upon the reuquirements.heckpoint & checkpoint) override;
+
+        // Calls cosim_->getPc(CORE_ID, HART_ID) then setPc.
+        void setPc(CoreId core_id, HartId hart_id, Addr pc) override;
+
+      private:
+        EDMInstructionInfo eventToInfo_(
+            const pegasus::cosim::EventAccessor & accessor);
+            
+        // These functions translates the registers from Pegasus to something
+        // compatible with Olympia
+         static std::vector<RegAccess> convertRegAccesses_(
+            const std::vector<pegasus::cosim::Event::RegReadAccess> & src);
+        static std::vector<RegAccess> convertRegAccesses_(
+            const std::vector<pegasus::cosim::Event::RegWriteAccess> & src);
+        static std::vector<MemAccess> convertMemAccesses_(
+            const std::vector<pegasus::cosim::Event::MemReadAccess> & src);
+        static std::vector<MemAccess> convertMemAccesses_(
+            const std::vector<pegasus::cosim::Event::MemWriteAccess> & src);
+        
+
+        std::unique_ptr<pegasus::cosim::PegasusCoSim> cosim_;
+
+        // Maps iss_uid (Event::getEuid()) → EventAccessor for every
+        // branch instruction currently in flight (fetched but not yet
+        // committed or flushed).
+        // Entries added in step() when info.is_branch == true.
+        // Entries removed in commitInstruction() and flush().
+        // flush() requires the EventAccessor object directly —
+        // this map is the bridge between our iss_uid-based API
+        // and Pegasus's EventAccessor-based flush() call.
+        std::unordered_map<uint64_t,
+                           pegasus::cosim::EventAccessor> pending_branch_events_;
+    };
+
+}
+```
+
+Below is a proposed configuration that would direct and help in testing the speculative execution of Olympia:
+
+```yaml
+rules:
+  ## Lets consider that we know that we want to divert to model going to a different pc instead of a particular one 
+  ## then we have this - type = at_pc :  0x10048 -> divert it to the pc 0x10200.
+  - trigger:
+      type: at_pc
+      pc: 0x10048        # hex PC 
+    action:
+      type: redirect_to_pc
+      target_pc: 0x10200 # where our pc will be diverted to 
+    fire_limit: 1        # only fire once
+
+
+  # After this n number of brnaches, when you encounter the next beq or any branch condition 
+  # take the wrong path - and run for 20 wrong path or how many are present in the binary
+  # and then flush everything
+  - trigger:
+      type: after_n_insts
+      n: 500
+    action:
+      type: take_wrong_path
+      wrong_path_limit: 20
+    fire_limit: 3        # a limit of 3
+
+  # every time we hit this PC, flip to wrong path indefinitely
+  # until the pipeline flushes naturally
+  - trigger:
+      type: at_pc
+      pc: 0x10084
+    action:
+      type: take_wrong_path
+      wrong_path_limit: 0  # no auto-flush
+    fire_limit: 0           # fire every time we hit this PC
+```
