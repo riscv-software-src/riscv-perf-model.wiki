@@ -337,8 +337,6 @@ namespace olympia::edm
         Addr     correct_path_pc         = 0;
         Addr     current_path_pc        = 0;
         bool     is_wrong_path_injection = false;
-       
-        std::optional<EDMArchSnapshot> arch_snapshot;
     };
 
 } 
