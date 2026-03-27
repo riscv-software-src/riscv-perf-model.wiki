@@ -63,7 +63,7 @@ However, this execution is non-binding:
 - __Explicit Commitment:__ The events are committed inside both olympia and the functional model only when olympia commits it inside its own pipeline and instructs the backend to also commit it. 
 - __Speculative Nature:__ This separation between the executor and the one directing the execution allows us to steer the functional model down towards speculative "wrong paths". If a mispredictions occurs; Olympia can trigger a  `flush` to revert the functional model to a specific checkpoint and resume from the correct path. This allows for a more real world cycle prediction for Olympia.
 
-## Implementation Details:
+# Implementation Details:
 
 In order to implement this backend agnostic architecture, the following files and classes have been defined:
 
@@ -78,7 +78,7 @@ In order to implement this backend agnostic architecture, the following files an
 - `EDMCheckpoint.hpp`: Defines the state-capture mechanism used to handle the functional model during branch mispredictions. Because Olympia operates with a speculative pipeline, it needs a way to "rewind" the functional model if a predicted path turns out to be incorrect.
 - `PegasusEDMAdapter.cpp` / `WhisperEDMAdapter.cpp` : These classes implement the `EDMInterface` and translate backend-specific logic into the common format required by Olympia.
 
-## Diagrams
+# Diagrams
 
 Authored by [Komal Kumavat](https://github.com/kumavatkomal)
 
@@ -127,9 +127,9 @@ graph TB
     style WA fill:#2e7d32
 ```
 
-### Execution Flow
+## Execution Flow
 
-__Normal Execution__
+### Normal Execution
 
 ```mermaid
 sequenceDiagram
@@ -152,7 +152,7 @@ sequenceDiagram
     E-->>F: InstPtr
 ```
 
-__Speculative Execution__
+### Speculative Execution
 
 ```mermaid
 sequenceDiagram
@@ -187,11 +187,11 @@ sequenceDiagram
     P->>P: Rewind to checkpoint
 ```
 
-## API and Data structure design:
+# API and Data structure design:
 
-These are some inital design of how the different files, data structures being used and the api design would look like. They can change during implementation depending upon the requirements.
+These are some initial design of how the different files, data structures being used and the api design would look like. They can change during implementation depending upon the requirements.
 
-__EDMTypes.hpp__
+### EDMTypes.hpp
 
 ```cpp
 namespace olympia::edm
@@ -291,7 +291,7 @@ namespace olympia::edm
 } 
 ```
 
-__EDMCheckpoint.hpp__
+### EDMCheckpoint.hpp
 
 
 ```cpp
@@ -344,7 +344,7 @@ namespace olympia::edm
 } 
 ```
 
-__EDMInterface__ : 
+### EDMInterface : 
 
 ```cpp
 namespace olympia::edm
@@ -579,6 +579,8 @@ namespace olympia::edm
 
 }
 ```
+
+## Yaml Configuration
 
 Below is a proposed configuration that would direct and help in testing the speculative execution of Olympia:
 
