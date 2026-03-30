@@ -187,6 +187,48 @@ sequenceDiagram
     P->>P: Rewind to checkpoint
 ```
 
+## High-Level Execution Flow
+
+This flow chart shows the complete execution cycle from Olympia's perspective, illustrating when functional models and branch predictors are invoked:
+
+```mermaid
+flowchart LR
+    Start([Start]) --> Fetch[Fetch:<br/>getNextInst]
+    
+    Fetch --> FuncExec[Functional Model<br/>Executes Instruction]
+    FuncExec --> CheckBranch{Branch?}
+    
+    CheckBranch -->|Yes| SaveCP[Save Checkpoint<br/>ISS UID + PC]
+    CheckBranch -->|No| BuildInst[Build Inst]
+    
+    SaveCP --> BranchPred[Branch<br/>Predictor]
+    BranchPred -->|Sequential| BuildInst
+    BranchPred -->|Taken| OverridePC[Override PC]
+    OverridePC --> BuildInst
+    
+    BuildInst --> Pipeline[Pipeline:<br/>Decode→Rename<br/>→Dispatch→Execute]
+    
+    Pipeline --> ROB{ROB<br/>Commit?}
+    
+    ROB -->|Branch<br/>Mispredicted| Flush[Flush<br/>Pipeline]
+    ROB -->|Correct| Commit[Commit to<br/>Func Model]
+    
+    Flush --> Rewind[Rewind Func Model<br/>to Checkpoint]
+    Rewind --> Fetch
+    
+    Commit --> Prune[Prune Old<br/>Checkpoints]
+    Prune --> Done{Done?}
+    
+    Done -->|No| Fetch
+    Done -->|Yes| End([End])
+    
+    style SaveCP fill:#ffeb3b
+    style BranchPred fill:#9c27b0,color:#fff
+    style Flush fill:#f44336,color:#fff
+    style Commit fill:#4caf50,color:#fff
+    style FuncExec fill:#2196f3,color:#fff
+```
+
 # API and Data structure design:
 
 These are some initial design of how the different files, data structures being used and the api design would look like. They can change during implementation depending upon the requirements.
