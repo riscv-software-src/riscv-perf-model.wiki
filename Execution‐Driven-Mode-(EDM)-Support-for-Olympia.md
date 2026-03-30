@@ -322,7 +322,6 @@ namespace olympia::edm
         enum class Action {
             STEP_NORMAL,         // call edm_->step()
             STEP_WITH_OVERRIDE,  // call edm_->stepWithOverridePc(override_pc)
-            FLUSH_AND_RESUME,    // wrong-path budget exhausted, flush now
         };
 
         Action              action       = Action::STEP_NORMAL;
@@ -341,8 +340,6 @@ namespace olympia::edm
 {
     // EDMCheckpoint
     //
-    // Created by EDMInstGenerator::saveCheckpoint_() every time a
-    // branch instruction is fetched.
     //
     // Stored in EDMInstGenerator::checkpoint_queue_ (std::deque,
     // front = oldest).
@@ -371,8 +368,8 @@ namespace olympia::edm
 
     struct EDMCheckpoint
     {
-	    CoreId core_id                   = 0;
-	    HartId hart_id                   = 0;
+	CoreId core_id                   = 0;
+	HartId hart_id                   = 0;
         uint64_t olympia_inst_uid        = 0;
         uint64_t iss_uid       = std::numeric_limits<uint64_t>::max();
         Addr     branch_pc               = 0;
@@ -410,7 +407,7 @@ namespace olympia::edm
     //  step()
     //      → cosim_->step(CORE_ID, HART_ID)
     //        runs ActionGroup execution loop in PegasusCoSim::step()
-    //        returns EventAccessor → translated to EDMInstructionInfo
+    //        returns EventAccessor → translated to InstructionInfo
     //        by eventToInfo_() inside the adapter
     //
     //  stepWithOverridePc(CORE_ID, HART_ID, override_pc)
@@ -446,14 +443,14 @@ namespace olympia::edm
         // Functionally execute the instruction at current ISS PC.
         // Called by EDMInstGenerator::getNextInst() when
         // SteeringDecision::STEP_NORMAL.
-        virtual EDMInstructionInfo step(CoreId core_id, HartId hart_id) = 0;
+        virtual InstructionInfo step(CoreId core_id, HartId hart_id) = 0;
 
         // Functionally execute at an explicit override PC.
         // Called by EDMInstGenerator::getNextInst() when
         // SteeringDecision::STEP_WITH_OVERRIDE.
         // override_pc comes from EDMCheckpoint::current_path_pc
-        // (i.e. alt_next_pc from a prior branch EDMInstructionInfo).
-        virtual EDMInstructionInfo stepWithOverridePc(CoreId core_id, HartId hart_id ,Addr override_pc) = 0;
+        // (i.e. alt_next_pc from a prior branch InstructionInfo).
+        virtual InstructionInfo stepWithOverridePc(CoreId core_id, HartId hart_id ,Addr override_pc) = 0;
 
         // Notify ISS that instruction has retired from Olympia ROB.
         // Called by EDMInstGenerator::onRetire().
@@ -471,17 +468,12 @@ namespace olympia::edm
         // Called by EDMInstGenerator::reset().
         // After this call, next peekNextPc() returns
         // checkpoint.correct_path_pc.
-        virtual void flush(CoreId core_id, HartId hart_id, const EDMCheckpoint & checkpoint) = 0;
-
-        // Directly set ISS PC (used during reset path).
-        virtual void setPc(CoreId core_id, HartId hart_id , Addr pc) = 0;
-        
-        virtual std::optional<EDMCheckpoint> captureSnapshot(CoreId core_id, HartId hart_id) = 0;
+        virtual void flush(CoreId core_id, HartId hart_id, const EDMCheckpoint & checkpoint) = 0; 
     };
-} 
+}
 ```
 
-__Pegasus Adapter that implements the EDMInterface__
+### Adapter
 
 ```cpp
 namespace olympia::edm
@@ -519,7 +511,7 @@ namespace olympia::edm
     //      cosim_->step(CORE_ID, HART_ID)
     //      runs ActionGroup loop: fetch→translate→decode→execute
     //      returns EventAccessor wrapping completed Event
-    //      → eventToInfo_(accessor) translates to EDMInstructionInfo
+    //      → eventToInfo_(accessor) translates to InstructionInfo
     //      if branch: stores accessor in pending_branch_events_[iss_uid]
     //
     //  stepWithOverridePc(override_pc)
@@ -561,14 +553,14 @@ namespace olympia::edm
         Addr peekNextPc() const override;
 
         // Calls cosim_->step(CORE_ID, HART_ID).
-        // Translates EventAccessor → EDMInstructionInfo via eventToInfo_.
+        // Translates EventAccessor → InstructionInfo via eventToInfo_.
         // If result is branch, stores EventAccessor in
         // pending_branch_events_[info.iss_uid].
-        EDMInstructionInfo step(CoreId core_id, HartId hart_id) override;
+        InstructionInfo step(CoreId core_id, HartId hart_id) override;
 
         // Calls cosim_->step(CORE_ID, HART_ID, override_pc).
         // Same post-processing as step().
-        EDMInstructionInfo stepWithOverridePc(CoreId core_id, HartId hart_id, Addr override_pc) override;
+        InstructionInfo stepWithOverridePc(CoreId core_id, HartId hart_id, Addr override_pc) override;
 
         // Calls cosim_->commit(accessor).
         // Looks up accessor from pending_branch_events_[iss_uid].
@@ -588,7 +580,7 @@ namespace olympia::edm
         void setPc(CoreId core_id, HartId hart_id, Addr pc) override;
 
       private:
-        EDMInstructionInfo eventToInfo_(
+        InstructionInfo eventToInfo_(
             const pegasus::cosim::EventAccessor & accessor);
             
         // These functions translates the registers from Pegasus to something
@@ -657,4 +649,113 @@ rules:
       type: take_wrong_path
       wrong_path_limit: 0  # no auto-flush
     fire_limit: 0           # fire every time we hit this PC
+```
+## Walk through the 6 interface methods and map them to the backend:
+
+#### `step()`
+
+- **Pegasus:** `cosim_->step()` runs the ActionGroup loop, fires the CoSimObserver, creates an Event, assigns EUID, returns EventAccessor. We then translate the `Event` to `Inst` via the `eventToInst_()`
+- **Whisper:** `fetch()` + `execute()` are two seperate calls inside whisper. We call both - which are boolean signifying success or failure and then we call `getInstructionPacket(hartIx, tag)`, which returns the `InstrPac` and then we call `packetToInst_()`
+
+#### `stepWithOverridePc()`
+
+- **Pegasus:** : `setPc()` first needs to be called, then we will `step()`.
+- **Whisper:** : The same `fetch()` call is to be used, it has some sanity checks for tags but it allows us to `fetch()` at any opcode.
+
+#### `commitInstruction()`
+
+- **Pegasus:** `cosim_->commit(EventAccessor&)` - commits everything upto the EUID, moves event from `uncommitted_evts_buffer_` to `committed_evts_buffer_`
+- **Whisper:** `retire()` + `drainStore()`. We need two steps because non store packets are removed from `hartPacketMaps` at retire. Store packets stay until `drainStore()` writes to memory via `pokeMemory()`. 
+
+#### `flush()`
+
+- **Pegasus:** This call needs `EventAccessor` object, not just the EUID - hence we are keeping a mapping of `pending_branch_events_` map. It calls `CoSimEventPipeline::flush()` which reverts the state from to the `EventAccessor`, then calls `reload_event()` which restores registers using the CherryPickPointer checkpoints.
+- **Whisper:** Takes just the tag, iterates `hartPacketMaps` in reverse undoes register renaming via `hartRegProducers`, erases from both `hartPacketMaps` and `hartStoreMaps`. 
+
+#### `peekNextPc()`
+
+This method is just for the speculative execution - to see which pc are we going to encounter next, without using the step and creating any changes to the state.
+
+- **Pegasus:** `cosim_->getPc()` reads `PegasusState::getPc()` directly. This creates zero side effects to the state.
+- **Whisper:** `nextPc` can be obtained from the previous IntrPac.
+
+
+#### `isFinished()`
+
+- **Pegasus:** `isSimulatorFinished()` is the call to be used here.
+- **Whisper:** We could keep the track of the `nextPc()` inside the different `InstrPac`
+
+
+### How everything maps to the current state:
+
+The _EDMInstrGenerator_ inherit from _InstGenerator_ which has the following methods to override: `getNextInst()`,  `isDone` and `reset`
+
+Here is the three could be implemented : 
+
+**getNextInst()**
+
+```cpp
+InstrPtr EDMInstGenerator::getNextInt(...)
+{
+    Addr next_pc = edm_->peekNextPc(core_id, hart_id);
+
+    SteeringDecision decision = evaluateRules_(next_pc);
+
+    InstructionInfo info;
+    switch(decision.action) {
+        case STEP_NORMAL:
+            info = edm_->step(core_id, hart_id);
+            break;
+        
+        case STEP_WITH_OVERRIDE:
+            info = edm_->stepWithOverridePc(
+                core_id, hart_id, decision.override_pc
+            );
+            break; 
+    }
+
+    if (info.is_branch) 
+    {
+        saveCheckpoint_(info)
+    }
+
+    return buildInst_(info);
+}
+```
+
+`getNextInst()` uses: `peekNextPc()`, `step`, `stepWithOverride` 
+
+
+**isDone()**
+
+```cpp
+bool EDMInstGenerator::isDone() const 
+{
+    return edm_->isFinished(core_id, hart_id);
+}
+```
+
+This only uses the `isFinished`
+
+**reset()**
+
+```cpp
+void EDMIntGenerator::reset(const InstrPtr& flush_inst)
+{
+    auto check_point = get_insruction(checkpoint_queue_);
+    // We get the instruction
+
+    edm_->flush(core_id, hart_id, check_point);
+    checkpoint_queue_.erase(it, checkpoint_queue_end());
+}
+```
+This only uses the `flush` 
+
+**commitInstructions**
+
+The idea currently is that the `ROB` in Olympia - when retireing sends the instructions to be retired to the `rename` using `sparta::DataOutPort` and `rename` consumes it using the `sparta::DataInPort` - we could have a similar data port connecting the edm's commit instruction to the `ROB`.
+
+```cpp
+sparta::DataOutPort<InstPtr> out_rob_retire_ack_         {&unit_port_set_, "out_rob_retire_ack"};
+sparta::DataOutPort<InstGroupPtr> out_rob_retire_ack_rename_  {&unit_port_set_, "out_rob_retire_ack_rename"};
 ```
