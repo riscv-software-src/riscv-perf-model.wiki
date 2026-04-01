@@ -762,4 +762,5 @@ sparta::DataOutPort<InstGroupPtr> out_rob_retire_ack_rename_  {&unit_port_set_, 
 
 # Testing
 
-For the purpose of testing we aim to have coverage of the [Drystone](https://github.com/riscv-software-src/riscv-tests) and the [Coremark](riscv-boom/riscv-coremark) Tests. If time permits we also aim to have the two backends run simultaneously at the same time, and compare the results and the memory behaviors between them.  
+For the purpose of testing we aim to have coverage of the [Drystone](https://github.com/riscv-software-src/riscv-tests) and the [Coremark](riscv-boom/riscv-coremark) Tests. If time permits we also aim to have the two backends run simultaneously at the same time, and compare the results and the memory behaviors between them. 
+In addition to Dhrystone and CoreMark, we will use targeted microbenchmarks (e.g., branches over loads) to cause mispredictions and verify the correctness of the instruction stream recovery using a simulator-to-simulator 'bridge' API
