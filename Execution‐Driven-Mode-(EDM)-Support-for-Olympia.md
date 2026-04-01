@@ -759,3 +759,7 @@ The idea currently is that the `ROB` in Olympia - when retireing sends the instr
 sparta::DataOutPort<InstPtr> out_rob_retire_ack_         {&unit_port_set_, "out_rob_retire_ack"};
 sparta::DataOutPort<InstGroupPtr> out_rob_retire_ack_rename_  {&unit_port_set_, "out_rob_retire_ack_rename"};
 ```
+
+# Testing
+
+For the purpose of testing we aim to have coverage of the [Drystone](https://github.com/riscv-software-src/riscv-tests) and the [Coremark](riscv-boom/riscv-coremark) Tests. If time permits we also aim to have the two backends run simultaneously at the same time, and compare the results and the memory behaviors between them.  
