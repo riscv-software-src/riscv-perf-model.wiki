@@ -63,6 +63,45 @@ However, this execution is non-binding:
 - __Explicit Commitment:__ The events are committed inside both olympia and the functional model only when olympia commits it inside its own pipeline and instructs the backend to also commit it. 
 - __Speculative Nature:__ This separation between the executor and the one directing the execution allows us to steer the functional model down towards speculative "wrong paths". If a mispredictions occurs; Olympia can trigger a  `flush` to revert the functional model to a specific checkpoint and resume from the correct path. This allows for a more real world cycle prediction for Olympia.
 
+# Building with EDM Support
+
+EDM support can be build using the following CMake flag and is off by default : 
+
+```bash
+cmake -DEDM_ENABLED=ON -DDEFAULT_BACKEND=pegasus -DSPARTA_SEARCH_DIR=/usr/local ..
+```
+
+`DEFAULT_BACKEND` accepts `pegasus`, `whisper` or `all`. When `EDM_ENABLED=ON` the preprocessor symbol `EDM_ENABLED` is defined throughout the build, and the `edm` static library is build and linked into `instgen`. 
+
+Pegasus is fetched automatically via `FetchContent` at the pinned tag specified in the _CMakeLists.txt_ at : `core/edm/CMakeLists.txt`
+
+# Runtime Configuration
+
+In your arch file (e.g. `arches/small_core.yaml`), set:
+
+```yaml
+top.cpu.core0:
+    fetch.params.backend: "pegasus"
+    fetch.params.backend_config_file: "config/pegasus.yaml"
+```
+
+The backend config file (e.g. `config/pegasus.yaml`) is backend specific: 
+
+```yaml
+ilimit: 10000
+params : {top.core0.params.isa: "rv64imafdcbv_zicsr_zifencei_zbkx"}
+pegasus_loggers: []
+db_file: "pegasus-cosim-work.db"
+snapshot_threshold: 1000
+```
+
+The workload, (elf file) is detected automatically via file extension (.elf) - no other flag is needed:
+
+```bash
+./olympia --workload coremark.elf
+```
+ 
+
 # Implementation Details:
 
 In order to implement this backend agnostic architecture, the following files and classes have been defined:
