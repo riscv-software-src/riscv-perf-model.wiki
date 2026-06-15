@@ -114,8 +114,6 @@ In order to implement this backend agnostic architecture, the following files an
 - `EDMInstGenerator` : This class extends Olympia's base `InstGenerator`. It would be defined inside the `core/InstGeneartor.hpp/.cpp` in Olympia, alongside the already existing `TraceInstGenerator` (for stf traces) and `JSONInstGenerator` ( for json ). 
   The `EDMInstGenerator` class would implement and override the three functions : `getNextInst`, `isDone` and `reset`.
 
-- `EDMCheckpoint.hpp`: Defines the state-capture mechanism used to handle the functional model during branch mispredictions. Because Olympia operates with a speculative pipeline, it needs a way to "rewind" the functional model if a predicted path turns out to be incorrect.
-- `PegasusEDMAdapter.cpp` / `WhisperEDMAdapter.cpp` : These classes implement the `EDMInterface` and translate backend-specific logic into the common format required by Olympia.
 
 # Diagrams
 
