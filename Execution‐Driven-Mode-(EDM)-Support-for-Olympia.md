@@ -603,12 +603,7 @@ This only uses the `flush`
 
 **commitInstructions**
 
-The idea currently is that the `ROB` in Olympia - when retireing sends the instructions to be retired to the `rename` using `sparta::DataOutPort` and `rename` consumes it using the `sparta::DataInPort` - we could have a similar data port connecting the edm's commit instruction to the `ROB`.
-
-```cpp
-sparta::DataOutPort<InstPtr> out_rob_retire_ack_         {&unit_port_set_, "out_rob_retire_ack"};
-sparta::DataOutPort<InstGroupPtr> out_rob_retire_ack_rename_  {&unit_port_set_, "out_rob_retire_ack_rename"};
-```
+The communication on the status of the instructions via the backend and olympia is done via the notify method that exist in the `Inst` object itself. The `Inst` Object knows the backend and calls the backend methods when required. 
 
 # Testing
 
